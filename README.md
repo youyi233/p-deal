@@ -171,7 +171,7 @@ API Key 可以写在配置里，也可以用环境变量 `DSH_ANIMECHAR_IMAGE_KE
 | `git.enabled` | `false` | 是否启用 Git 保存 |
 | `git.repoUrl` | 空 | 远端仓库地址：`https://`、`ssh://`、`git@host:path`、`file://`、本地路径，或 `github:owner/repo`（自动补成 https） |
 | `git.branch` | `main` | 同步分支；禁止 `..`、`//`、尾部 `/` 和 `.lock` |
-| `git.dir` | `<数据目录>/p-deal` | 本地仓库目录；相对路径按数据目录解析，环境变量 `DSH_ANIMECHAR_GIT_DIR` 优先 |
+| `git.dir` | `<数据目录>/p-deal` | 本地仓库目录；支持 `~/` 展开，相对路径按数据目录解析，环境变量 `DSH_ANIMECHAR_GIT_DIR` 优先 |
 | `git.autoPush` | `true` | 提交后是否自动推送；`false` 时只做本地提交 |
 | `git.idleSeconds` | `120` | 面板内静默多久后自动同步（1–3600 秒） |
 | `git.authorName` / `git.authorEmail` | `dsh-animechar` / `dsh-animechar@users.noreply.local` | 提交作者 |

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test, { after } from 'node:test'
 import { promisify } from 'node:util'
-import { characterFolderName, gitSlug } from '../lib/git.js'
+import { characterFolderName, gitSlug, resolveGitDir } from '../lib/git.js'
 import { createAnimeCharService } from '../lib/service.js'
 
 const execFileAsync = promisify(execFile)
@@ -77,6 +77,10 @@ test('gitSlug 与角色目录名：中文保留、特殊字符折叠、空名兜
   assert.equal(gitSlug('✨✨'), 'character')
   assert.equal(characterFolderName({ id: 'cabc123', name: '雪乃 / 测试' }), '雪乃-测试-cabc123')
   assert.equal(characterFolderName({ id: 'c1', name: '   ' }), 'character-c1')
+  // 本地目录：~ 展开到用户主目录，相对路径按数据目录解析，默认 <数据目录>/p-deal
+  assert.equal(resolveGitDir({ dir: '~/my-repo' }, { dataRoot: '/tmp/data', env: {} }), resolve(homedir(), 'my-repo'))
+  assert.equal(resolveGitDir({ dir: '' }, { dataRoot: '/tmp/data', env: {} }), resolve('/tmp/data', 'p-deal'))
+  assert.equal(resolveGitDir({ dir: '' }, { dataRoot: '/tmp/data', env: { DSH_ANIMECHAR_GIT_DIR: '/tmp/override' } }), resolve('/tmp/override'))
 })
 
 test('同步：角色 / 手稿 / 图片分类落盘、提交、推送，远端可克隆且重复同步无改动', async () => {
@@ -306,6 +310,40 @@ test('不安全的本地目录被拒绝，目录非空但不是仓库会给出�
   await service.saveSettings({ git: { dir: plainDir } })
   await assert.rejects(service.syncGit({}), error => error.code === 'GIT_DIR_NOT_EMPTY')
   assert.equal((await readFile(join(plainDir, 'a.txt'), 'utf8')), 'hi')
+})
+
+test('全局 Git 地址重写（insteadOf）下不会每次同步都重新克隆仓库', async () => {
+  const { service, root } = await makeService()
+  const bare = await makeRemote(root)
+  const repoDir = join(root, 'p-deal')
+  const fakeUrl = 'https://git-rewrite.example/youyi233/data.git'
+  const fileUrl = `file:///${resolve(bare).replace(/\\/g, '/')}`
+  const globalConfig = join(root, 'gitconfig')
+  await writeFile(globalConfig, `[url "${fileUrl}"]\n\tinsteadOf = ${fakeUrl}\n`)
+
+  const previous = { global: process.env.GIT_CONFIG_GLOBAL, nosystem: process.env.GIT_CONFIG_NOSYSTEM }
+  process.env.GIT_CONFIG_GLOBAL = globalConfig
+  process.env.GIT_CONFIG_NOSYSTEM = '1'
+  try {
+    await service.saveSettings({ git: { enabled: true, repoUrl: fakeUrl, branch: 'main', dir: repoDir, autoPush: true } })
+    const created = await service.createCharacter({ name: '小星', presetId: 'genkiIdol' })
+    const first = await service.syncGit({ message: '首次' })
+    assert.equal(first.pushed, true)
+
+    // 克隆记录的是重写后的地址，而配置里是原始 https 地址；比对解析后的地址，不应误判为换了仓库。
+    const marker = join(repoDir, '.git', 'keep-marker')
+    await writeFile(marker, 'kept')
+    await service.updateCharacter({ id: created.character.id, fields: { hairColor: 'blue' } })
+    const second = await service.syncGit({ message: '第二次' })
+    assert.equal(second.pushed, true)
+    assert.equal(await readFile(marker, 'utf8'), 'kept', '本地仓库不应被重新克隆重建')
+    assert.equal(await countCommits(bare), 2)
+  } finally {
+    if (previous.global === undefined) delete process.env.GIT_CONFIG_GLOBAL
+    else process.env.GIT_CONFIG_GLOBAL = previous.global
+    if (previous.nosystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM
+    else process.env.GIT_CONFIG_NOSYSTEM = previous.nosystem
+  }
 })
 
 test('闲置自动同步：写操作后静默 1 秒自动提交推送，期间操作会重置计时', async () => {

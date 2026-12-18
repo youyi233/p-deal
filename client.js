@@ -78,7 +78,10 @@ window.__ModuleLoader__.load({
       })
       const data = await response.json().catch(() => ({}))
       if (!response.ok) {
-        const error = new Error(data.error || '请求失败（' + response.status + '）')
+        const base = data.error || '请求失败（' + response.status + '）'
+        // 插件前端可能被页面热更新到新版而后端进程还是旧版，新增路由会 404，提示用户重启。
+        const message = response.status === 404 ? base + '（若刚升级过插件，请完全退出并重新启动 DSH）' : base
+        const error = new Error(message)
         error.code = data.code
         error.status = response.status
         throw error
