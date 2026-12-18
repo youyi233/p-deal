@@ -854,8 +854,17 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
+      const pendingTaskCount = state?.queue?.pending?.length || 0
+      // 有等待外部 AI 出图的任务时每 5 秒自动刷新一次视图，外部 AI 交图后面板自动出现新图。
+      useEffect(() => {
+        if (!pendingTaskCount) return undefined
+        const timer = window.setInterval(() => { load() }, 5000)
+        return () => window.clearInterval(timer)
+      }, [pendingTaskCount, load])
+
       const characters = state?.characters || []
       const schema = state?.schema
+      const pendingTasks = state?.queue?.pending || []
       const selected = characters.find(character => character.id === selectedId) || null
       const dirty = Boolean(draft && draftBase && draftKey(draft) !== draftBase)
       const fieldGroups = schema?.groups || []
@@ -1007,6 +1016,11 @@ window.__ModuleLoader__.load({
           // 生成前先把未保存的参数落盘，保证图片和提示词对应当前设定。
           if (dirty) await saveDraft()
           const result = await api('/render', { id: draft.id })
+          if (result.pending) {
+            resetDraftFrom(result.character, result.view)
+            flash('已写入外部出图任务，等待外部 AI 交图（任务 ' + result.task.taskId + '）')
+            return
+          }
           resetDraftFrom(result.character, result.view)
           setPreviewId(result.render.id)
           flash('图片已生成：' + result.render.provider + (result.render.model ? ' · ' + result.render.model : ''))
@@ -1228,6 +1242,7 @@ window.__ModuleLoader__.load({
               filtered.map(character => {
                 const on = character.id === selectedId
                 const latest = character.latestRender
+                const waiting = pendingTasks.some(task => task.characterId === character.id)
                 return h('button', {
                   key: character.id,
                   type: 'button',
@@ -1243,6 +1258,7 @@ window.__ModuleLoader__.load({
                   h('div', { className: 'ac-card-brief' }, character.brief || '（未填写设定）'),
                   h('div', { className: 'ac-card-meta' },
                     h('span', null, character.gallery.length ? character.gallery.length + ' 张图' : '未生成'),
+                    waiting ? h('span', { className: 'ac-wait' }, '等待外部出图') : null,
                     h('span', null, shortTime(character.updatedAt)))))
               })),
           h('div', { className: 'ac-side-foot' },
@@ -1484,6 +1500,7 @@ window.__ModuleLoader__.load({
       .ac-card-name { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .ac-card-brief { font-size: 11px; color: var(--ac-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .ac-card-meta { display: flex; gap: 8px; font-size: 10.5px; color: var(--ac-faint); }
+      .ac-wait { color: var(--ac-accent); font-weight: 600; }
       .ac-side-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; text-align: center; color: var(--ac-faint); font-size: 12px; padding: 18px 8px; }
       .ac-side-empty-sub { font-size: 11px; line-height: 1.6; opacity: .85; }
       .ac-side-foot { font-size: 10.5px; color: var(--ac-faint); border-top: 1px dashed var(--ac-line); padding-top: 8px; line-height: 1.5; word-break: break-all; }

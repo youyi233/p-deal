@@ -58,7 +58,9 @@ function installTools(ctx, service) {
       '二次元角色工坊：按参数设计角色（外貌/服装/动作镜头/画面），生成可直接交给图像模型的准确提示词'
         + '（SD 标签、NovelAI、Midjourney、自然语言），并可调用已配置的图像服务生成图片。',
       '操作：schema 查看全部字段与可选值；state 列出角色；create/update/remove 管理角色；'
-        + 'prompt 取提示词；render 生成图片；suggest 用当前 DSH 模型把一句中文描述补全成角色参数；'
+        + 'prompt 取提示词；render 生成图片（provider=external 时只写外部 AI 出图任务，不调用任何模型）；'
+        + 'tasks 列出等待外部 AI 出图的任务；deliver 把外部 AI 出的图导入画廊；cancelTask 取消任务；'
+        + 'suggest 用当前 DSH 模型把一句中文描述补全成角色参数；'
         + 'export 输出可交给外部 AI 的 Markdown 设定手稿；settings/saveSettings 读写图像服务与 Git 保存配置；'
         + 'git 查看 Git 保存状态；gitSync 立即把角色 / 手稿 / 图片分类写入本地 p-deal 仓库并提交推送。',
       '角色数据保存在本机 ~/.dsh-animechar/data.json。启用 Git 保存后，写入操作结束后静默 2 分钟'
@@ -74,8 +76,8 @@ function installTools(ctx, service) {
           type: 'string',
           enum: [
             'schema', 'state', 'get', 'create', 'update', 'remove', 'duplicate',
-            'prompt', 'render', 'removeRender', 'suggest', 'export', 'settings', 'saveSettings',
-            'git', 'gitSync',
+            'prompt', 'render', 'removeRender', 'deliver', 'tasks', 'cancelTask',
+            'suggest', 'export', 'settings', 'saveSettings', 'git', 'gitSync',
           ],
           description: '要执行的操作。',
         },
@@ -92,8 +94,8 @@ function installTools(ctx, service) {
         idea: { type: 'string', description: 'suggest 时的一句话中文描述 / 修改要求（最多 2000 字）。' },
         provider: {
           type: 'string',
-          enum: ['placeholder', 'sdwebui', 'openai'],
-          description: 'render 使用的图像提供方，省略时用当前配置；placeholder 为本地占位设定卡。',
+          enum: ['placeholder', 'external', 'sdwebui', 'openai'],
+          description: 'render 使用的图像提供方，省略时用当前配置；placeholder 为本地占位设定卡，external 只写任务文件等外部 AI 交图。',
         },
         format: {
           type: 'string',
@@ -103,6 +105,9 @@ function installTools(ctx, service) {
         seed: { type: 'integer', minimum: 0, maximum: 2147483647, description: 'render 的可选随机种子。' },
         note: { type: 'string', description: 'render 记录的备注（最多 200 字）。' },
         renderId: { type: 'string', description: 'removeRender 要删除的生成记录 ID。' },
+        taskId: { type: 'string', description: 'deliver / cancelTask 的外部出图任务 ID（从 tasks 或 render 返回值获取）。' },
+        imagePath: { type: 'string', description: 'deliver 时外部 AI 生成好的图片文件路径（png / jpg / webp / gif / svg）。' },
+        model: { type: 'string', description: 'deliver 时记录的外部图像模型名称（可选，默认 external-ai）。' },
         message: { type: 'string', description: 'gitSync 的提交说明（可选，最多 500 字）。' },
         settings: {
           type: 'object',
@@ -156,10 +161,24 @@ function installTools(ctx, service) {
             seed: args.seed,
             note: args.note,
           })
+          if (result.pending) return { pending: true, task: result.task, character: result.character }
           return { render: result.render, character: result.character }
         }
         case 'removeRender':
           return summarize(await service.removeRender({ id: args.id, renderId: args.renderId }))
+        case 'tasks':
+          return service.listTasks()
+        case 'deliver': {
+          const result = await service.deliverTask({
+            taskId: args.taskId,
+            filePath: args.imagePath,
+            note: args.note,
+            model: args.model,
+          })
+          return { render: result.render, character: result.character, taskId: result.taskId }
+        }
+        case 'cancelTask':
+          return summarize(await service.cancelTask({ taskId: args.taskId }))
         case 'suggest': {
           const result = await service.suggestFields({
             idea: args.idea,
@@ -201,6 +220,7 @@ function summarize(result) {
   const out = { ok: true }
   if (result.character) out.character = result.character
   if (result.removed) out.removed = result.removed
+  if (result.canceled) out.canceled = result.canceled
   if (result.settings) out.settings = result.settings
   return out
 }
@@ -278,6 +298,19 @@ export function apply(ctx, config = {}) {
   route('/render/remove', 'POST', async request => {
     const body = await readJson(request)
     return json(await service.removeRender(body))
+  })
+
+  // 外部 AI 出图队列：查看待办任务、交图、取消任务。
+  route('/tasks', 'GET', async () => json(await service.listTasks()))
+
+  route('/tasks/deliver', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.deliverTask(body))
+  })
+
+  route('/tasks/cancel', 'POST', async request => {
+    const body = await readJson(request)
+    return json(await service.cancelTask(body))
   })
 
   route('/ai/suggest', 'POST', async request => {

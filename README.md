@@ -15,11 +15,11 @@
 | 实时提示词 | 编辑草稿时防抖合成提示词，保存前就能看到效果；四种格式页签可切换、可一键复制正向 / 负面提示词 |
 | 推荐参数 | SD 格式给出 width / height / steps / cfgScale / sampler / clipSkip / seed；Midjourney 给出 `--niji 6 --ar X --stylize 250 --no ...` |
 | AI 补全设定 | 输入一句中文描述（如「蓝色短发猫耳少女，坐在窗边看书」），用当前 DSH 模型补全整套参数；创建弹窗和编辑页都能用 |
-| 生成图片 | 三种提供方：`placeholder`（本地 SVG 角色设定卡，离线可用，默认）、`sdwebui`（Stable Diffusion WebUI / Forge）、`openai`（OpenAI 兼容 `/images/generations`） |
+| 生成图片 | 四种提供方：`placeholder`（本地 SVG 角色设定卡，离线可用，默认）、`external`（外部 AI 出图任务队列，不调用任何模型）、`sdwebui`（Stable Diffusion WebUI / Forge）、`openai`（OpenAI 兼容 `/images/generations`） |
 | 画廊 | 每个角色保留最近 60 张生成图，最新的排在前面；可点开大图、可删除单张；生成前自动保存脏草稿 |
 | 设定手稿 | 一键导出 Markdown 手稿：参数表 + 四种格式提示词 + 推荐参数 + 交给 AI 执行的建议 + JSON 快照 |
 | Git 保存 | 填一个 Git 仓库地址，把角色 JSON、Markdown 手稿、生成图片按类别写进本地 `p-deal` 仓库并提交推送；面板内所有操作停手 2 分钟（可配置）后自动同步 |
-| Agent 工具 | 工具 `animechar` 支持 schema / state / get / create / update / remove / duplicate / prompt / render / removeRender / suggest / export / settings / saveSettings / git / gitSync |
+| Agent 工具 | 工具 `animechar` 支持 schema / state / get / create / update / remove / duplicate / prompt / render / removeRender / tasks / deliver / cancelTask / suggest / export / settings / saveSettings / git / gitSync |
 | CLI | `dsh-animechar` 命令覆盖全部角色、提示词、出图、配置操作，`--json` 输出稳定的 `{ok,data}` / `{ok,error}` |
 | 数据本机 | 角色存 `~/.dsh-animechar/data.json`，配置存 `config.json`，图片存 `images/<角色ID>/` |
 
@@ -144,13 +144,54 @@ dsh plugin --profile web add github:youyi233/p-deal
 | 提供方 | 说明 |
 |:--|:--|
 | `placeholder`（默认） | 本地生成 SVG 角色设定卡（矢量扁平卡片，**不是 AI 插画**），不联网、不需要任何 Key，只用来跑通全流程 |
+| `external` | **外部 AI 出图队列**：不调用任何模型，只把提示词与参数写成任务文件；外部 AI 出图后用 `cli deliver` 交回，插件自动入画廊并同步 Git（见下节） |
 | `sdwebui` | 调用 `POST {baseUrl}/sdapi/v1/txt2img`，默认 `http://127.0.0.1:7860`，二次元模型出图质量最好 |
 | `openai` | 调用 `POST {baseUrl}/images/generations`，Bearer API Key，支持 `b64_json` 或返回图片 URL；可直接接 **智谱 CogView**（`baseUrl` 填 `https://open.bigmodel.cn/api/paas/v4`，模型 `cogview-3-flash` 免费）或 OpenAI `gpt-image-1` 及各类兼容代理 |
 
-> 想得到真正的二次元插画（完整线稿与轮廓），必须选 `sdwebui` 或 `openai` 并配置好对应服务；
+> 想得到真正的二次元插画（完整线稿与轮廓），选 `sdwebui`、`openai`（智谱免费）或 `external`（外部 AI 出图）；
 > `placeholder` 只是在没有出图服务时展示参数用的离线设定卡。
 
 API Key 可以写在配置里，也可以用环境变量 `DSH_ANIMECHAR_IMAGE_KEY` 提供（环境变量优先，不落盘）。
+
+## 外部 AI 出图队列（零成本）
+
+不花任何模型调用费用，让**外部 AI / 外部脚本**来出图：
+
+1. **插件里选 `external`**（面板 设置 → 出图方式选「外部 AI 出图（任务队列）」，或 `config set provider external`）——
+   不填 Key、不调用 DSH 模型。
+2. **点「生成图片」**（或 `cli render <角色ID> --provider external`）：插件只写任务文件
+   `<数据目录>/queue/pending/<任务ID>.json`（含 `positive` / `negative`、四种提示词格式、参数、尺寸），
+   任务会随 Git 同步进仓库的 `requests/pending/<任务ID>.json`；面板卡片显示「等待外部出图」，并每 5 秒自动刷新。
+3. **外部 AI 出图**：读 `cli tasks --json`（或直接读任务文件 / 仓库 `requests/pending/`），按 `positive` 用任意图像模型生成图片。
+4. **交图**：`cli deliver <任务ID> <图片路径> [--note 备注] [--model 名称]` —— 插件把图片拷进 `images/<角色ID>/`、
+   写画廊记录（`provider: external`，尺寸从图片文件头读取）、任务移到 `done/`，并按 Git 设置自动提交推送。
+   面板有任务在等时会自动出现新图，无需手动刷新。
+5. 不要的任务：`cli cancel <任务ID>`。
+
+任务文件示例（`queue/pending/q1a2b3c4d5e6.json`）：
+
+```json
+{
+  "$schema": "dsh-animechar/render-task@1",
+  "taskId": "q1a2b3c4d5e6",
+  "status": "pending",
+  "characterId": "cbb11a8e2adb7",
+  "characterName": "星野澪",
+  "format": "natural",
+  "positive": "…选中格式的正向提示词…",
+  "negative": "…",
+  "formats": { "sd": { "positive": "…", "negative": "…" }, "nai": { }, "mj": { }, "natural": { } },
+  "size": "896x1152",
+  "aspect": "3:4",
+  "instructions": "用任意可用的图像模型按 positive 提示词出图…node cli.js deliver <taskId> <图片路径>"
+}
+```
+
+- 不限定外部 AI 是谁：WorkBuddy、Claude Code、Codex CLI、自己的脚本都可以，只要能读文件、能出图、能跑 `cli deliver`。
+- 图片支持 `png / jpg / jpeg / webp / gif / svg`，单张 ≤ 30MB；任务 ID 只接受字母数字 `_ -`，不合法直接 `INVALID_TASK_ID`。
+- 错误码：`TASK_NOT_FOUND`（任务不存在 / 已交图 / 已取消）、`INVALID_TASK_ID`、`TASK_INVALID`、
+  `MISSING_IMAGE_PATH`、`IMAGE_FILE_NOT_FOUND`、`INVALID_IMAGE_FORMAT`、`IMAGE_TOO_LARGE`。
+- 队列目录：`<数据目录>/queue/pending/`（待办）与 `queue/done/`（已完成记录，含交付时间与渲染 ID）。
 
 ## Git 保存（角色 / 手稿 / 图片分类归档）
 
@@ -201,7 +242,9 @@ p-deal/
 │  └─ <角色名>-<角色ID>.md      # Markdown 设定手稿：参数表 + 四种格式提示词 + 交给 AI 的建议
 ├─ images/
 │  └─ <角色名>-<角色ID>/        # 该角色的生成图片（来自 data.json 画廊，单张 ≤ 60MB）
-├─ index.json                    # 机器可读索引：角色、简介、文件路径、图片数量
+├─ requests/
+│  └─ pending/<任务ID>.json      # 等待外部 AI 出图的提示词任务（external 出图方式写入；deliver 后自动清理）
+├─ index.json                    # 机器可读索引：角色、简介、文件路径、图片数量、pendingTasks
 ├─ README.md                     # 自动生成的角色图鉴（角色列表与文件链接）
 ├─ .gitattributes                # * -text，关闭换行符转换，保证图片跨平台字节一致
 └─ .animechar-manifest.json      # 受管文件清单：只清理清单中已不存在的旧文件
@@ -242,6 +285,12 @@ node cli.js config --json
 node cli.js config set provider openai openai.apiKey sk-xxx openai.model gpt-image-1
 node cli.js config set openai.clearApiKey true
 
+# 外部 AI 出图队列（不调用任何模型）
+node cli.js render <角色ID> --provider external --note "樱花树下回眸" --json   # 写任务，返回 taskId
+node cli.js tasks --json                                   # 列出待办任务（含完整提示词与尺寸）
+node cli.js deliver <任务ID> ./星野澪.png --note "完成" --model "workbuddy-imagegen" --json
+node cli.js cancel <任务ID> --json
+
 # Git 保存
 node cli.js git enable --repo https://github.com/youyi233/p-deal-data.git --branch main --idle 120 --json
 node cli.js git status --json
@@ -260,6 +309,8 @@ node cli.js config set git.token ghp_xxx    # 或环境变量 DSH_ANIMECHAR_GIT_
 常用错误码：`INVALID_FIELD_VALUE`、`UNKNOWN_FIELD`、`UNKNOWN_PRESET`、`INVALID_INPUT`、
 `MISSING_ID`、`CHARACTER_NOT_FOUND`、`RENDER_NOT_FOUND`、`INVALID_FORMAT`、`INVALID_SEED`、
 `UNKNOWN_PROVIDER`、`INVALID_CONFIG`、`IMAGE_KEY_MISSING`、`IMAGE_REQUEST_FAILED`、`CLI_USAGE`、
+`TASK_NOT_FOUND`、`INVALID_TASK_ID`、`TASK_INVALID`、`MISSING_IMAGE_PATH`、`IMAGE_FILE_NOT_FOUND`、
+`INVALID_IMAGE_FORMAT`、`IMAGE_TOO_LARGE`、
 `EMPTY_IDEA`、`AI_UNAVAILABLE`、`AI_NO_MODEL`、`AI_REQUEST_FAILED`、`AI_EMPTY`、`AI_PARSE_FAILED`。
 
 ## Agent 工具
@@ -273,12 +324,13 @@ node cli.js config set git.token ghp_xxx    # 或环境变量 DSH_ANIMECHAR_GIT_
 | `fields` | create / update 的字段补丁（只改传入的键） |
 | `presetId` | create 的底稿预设 |
 | `idea` | suggest 的一句话中文描述或修改要求（≤2000 字） |
-| `provider` / `format` / `seed` / `note` | render |
+| `provider` / `format` / `seed` / `note` | render（`provider` 可用 `external` 只写任务） |
 | `renderId` | removeRender |
+| `taskId` / `imagePath` / `model` | tasks / deliver / cancelTask（`deliver` 把外部 AI 出的图导入画廊） |
 | `settings` | saveSettings，如 `{provider, openai:{apiKey}, git:{enabled, repoUrl, token}, clearApiKey, clearGitToken}` |
 | `message` | gitSync 的提交说明（可选，≤500 字） |
 
-动作里新增 `git`（查看 Git 保存状态）与 `gitSync`（立即把角色 / 手稿 / 图片写入本地 `p-deal` 仓库并提交推送）。
+动作里新增 `tasks`（列出等待外部 AI 出图的任务）、`deliver`（把外部 AI 出的图导入画廊）、`cancelTask`（取消任务），以及 `git`（查看 Git 保存状态）与 `gitSync`（立即把角色 / 手稿 / 图片写入本地 `p-deal` 仓库并提交推送）。
 写操作类（create / update / remove 等）的返回值只保留 `{ok, character|removed|settings}`，
 避免把整张角色列表和全部提示词塞回上下文。
 
@@ -297,6 +349,9 @@ node cli.js config set git.token ghp_xxx    # 或环境变量 DSH_ANIMECHAR_GIT_
 | `POST /api/animechar/character/create\|update\|remove\|duplicate` | 角色增删改与复制 |
 | `POST /api/animechar/render` | 生成图片并记录到画廊 |
 | `POST /api/animechar/render/remove` | 删除一张生成记录及其文件 |
+| `GET /api/animechar/tasks` | 查看待办的外部 AI 出图任务（含完整提示词） |
+| `POST /api/animechar/tasks/deliver` | 交图：`{taskId, filePath, note?, model?}`，导入画廊并移走任务 |
+| `POST /api/animechar/tasks/cancel` | 取消待办任务：`{taskId}` |
 | `POST /api/animechar/ai/suggest` | 用当前 DSH 模型把一句话补全成角色参数 |
 | `POST /api/animechar/prompt/preview` | 不落盘地合成提示词（编辑草稿实时预览用） |
 | `POST /api/animechar/export` | 生成 Markdown 设定手稿 |

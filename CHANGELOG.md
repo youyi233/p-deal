@@ -2,6 +2,32 @@
 
 本文件记录每个版本做了什么。每个版本的详细说明在 `docs/releases/` 下。
 
+## 1.2.0 — 2026-12-18
+
+### 新增：外部 AI 出图队列（零成本，不调用任何模型）
+
+- **新提供方 `external`（外部 AI 出图任务队列）**：面板点「生成图片」时插件不调用任何模型、不花模型费用，
+  只把提示词与参数写成 `<数据目录>/queue/pending/<任务ID>.json`（含选定格式的 positive / negative、
+  四种格式提示词、参数、尺寸），并在面板卡片显示「等待外部出图」（有任务时每 5 秒自动刷新视图）。
+- **交图回填**：外部 AI 出图后执行 `cli deliver <任务ID> <图片路径> [--note 备注] [--model 名称]`
+  （或 `POST /api/animechar/tasks/deliver` / Agent 工具 `deliver`）——图片拷入 `images/<角色ID>/`、
+  写画廊记录（`provider: external`，宽高从图片文件头读取：png / jpeg / gif / webp / svg）、
+  任务移到 `queue/done/`，并按 Git 设置自动提交推送。
+- **任务管理**：`cli tasks [--json]` 列出待办（含完整提示词）；`cli cancel <任务ID>` 取消；
+  `GET /api/animechar/tasks`、`POST /api/animechar/tasks/cancel` 与 Agent 工具 `tasks` / `cancelTask`。
+- **随 Git 同步**：待办任务写入仓库 `requests/pending/<任务ID>.json`（`index.json` 增加 `pendingTasks`，
+  仓库 README 补充目录说明），交图后自动从仓库清理并删除空的 `requests/` 目录。
+- **安全校验**：任务 ID 只允许 `[A-Za-z0-9_-]{3,64}`（`INVALID_TASK_ID`）；图片仅接受
+  png / jpg / jpeg / webp / gif / svg 且 ≤ 30MB；缺文件、错格式、重复交付分别给出
+  `IMAGE_FILE_NOT_FOUND` / `INVALID_IMAGE_FORMAT` / `TASK_NOT_FOUND` 等明确错误码。
+- 想完全免费且插件自己出图：仍可用 `openai` 兼容接口接智谱 CogView-3-Flash（1.1.2 已适配尺寸）。
+
+### 测试
+
+- 新增 `test/external.test.js` 4 项：external 写任务不出图、deliver 收图 / done 记录 / 异常输入错误码、
+  Git 快照含 `requests/pending` 且交图后清理、CLI `render --provider external` / `tasks` / `deliver` / `cancel`。
+  全量 52 项通过。
+
 ## 1.1.2 — 2026-12-18
 
 ### 新增

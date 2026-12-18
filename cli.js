@@ -25,14 +25,23 @@ const HELP = `dsh-animechar ${PLUGIN_VERSION} — 二次元角色工坊命令行
 
 提示词与出图：
   prompt <角色ID> [--format sd|nai|mj|natural|all]   输出提示词；默认 all（四种格式全给）
-  render <角色ID> [--provider placeholder|sdwebui|openai] [--format sd|nai|mj|natural]
-                  [--seed 整数] [--note 备注]         生成图片并记录到画廊
+  render <角色ID> [--provider placeholder|external|sdwebui|openai] [--format sd|nai|mj|natural]
+                  [--seed 整数] [--note 备注]         生成图片并记录到画廊（external 只写任务文件）
   renders <角色ID>                           列出生成记录
   export <角色ID> [--out 文件.md]            输出可交给外部 AI 的 Markdown 设定手稿
 
+外部 AI 出图队列（不调用任何模型，零成本；插件把提示词写成任务，外部 AI 出图后交回）：
+  tasks [--json]                             列出等待外部 AI 出图的任务（含完整提示词与尺寸）
+  render <角色ID> --provider external        只写任务文件 queue/pending/<任务ID>.json，并随 Git 同步到 requests/pending/
+  deliver <任务ID> <图片路径> [--note 备注] [--model 名称]
+                                             把外部 AI 出的图（png/jpg/webp/gif/svg）导入画廊，
+                                             写生成记录、任务挪到 done，并自动提交推送 Git
+  cancel <任务ID>                            取消一个待出图任务
+  （也可以只跑 render --provider external 把任务写进队列，由外部 AI 读 --json 输出或 tasks 后自行 deliver）
+
 配置：
   config                                     查看当前图像服务配置（API Key 脱敏）
-  config set provider placeholder|sdwebui|openai
+  config set provider placeholder|external|sdwebui|openai
   config set openai.baseUrl|openai.model|openai.apiKey|sdwebui.baseUrl|sdwebui.sampler <值>
   config set openai.timeoutMs|openai.clearApiKey|sdwebui.steps|sdwebui.cfgScale|sdwebui.timeoutMs <值>
   config set git.enabled|git.autoPush true|false  ·  git.repoUrl|git.branch|git.dir <值>
@@ -60,6 +69,9 @@ Git 保存（p-deal 仓库，角色 / 手稿 / 图片分类保存）：
   dsh-animechar set <id> hairColor=blue outfitStyle=hanfu accessories=fan,lantern
   dsh-animechar prompt <id> --format sd --json
   dsh-animechar render <id> --provider placeholder --json
+  dsh-animechar render <id> --provider external --json   （写任务，交给外部 AI 出图）
+  dsh-animechar tasks --json
+  dsh-animechar deliver <任务ID> ./星野澪.png --note "樱花树下回眸" --json
   dsh-animechar config set provider sdwebui
   dsh-animechar render <id> --seed 42 --json
   dsh-animechar git enable --repo https://github.com/youyi233/p-deal-data.git --idle 120 --json
@@ -413,8 +425,21 @@ async function run(argv) {
         seed: lastFlag(flags, 'seed'),
         note: typeof lastFlag(flags, 'note') === 'string' ? lastFlag(flags, 'note') : undefined,
       })
-      const filePath = resolve(dirname(service.dataPath), result.render.file)
       const sync = await maybeAutoSync(service, flags)
+      if (result.pending) {
+        const taskFile = resolve(dirname(service.dataPath), 'queue', 'pending', `${result.task.taskId}.json`)
+        if (jsonMode) return { data: { pending: true, task: result.task, taskFile, character: result.character }, gitSync: sync || undefined }
+        return {
+          plain: [
+            `已写入外部出图任务：${result.task.taskId}`,
+            `角色：${result.character.name}（${result.character.id}）  尺寸：${result.task.size}  格式：${result.task.format}`,
+            `任务文件：${taskFile}`,
+            `提示词：${String(result.task.positive || '').slice(0, 300)}${String(result.task.positive || '').length > 300 ? '…' : ''}`,
+            `外部 AI 出图后交回：node cli.js deliver ${result.task.taskId} <图片路径> [--note 备注]${syncNote(sync)}`,
+          ].join('\n'),
+        }
+      }
+      const filePath = resolve(dirname(service.dataPath), result.render.file)
       if (jsonMode) return { data: { render: { ...result.render, filePath }, character: result.character }, gitSync: sync || undefined }
       return {
         plain: [
@@ -424,6 +449,49 @@ async function run(argv) {
           `提示词：${result.render.prompt.slice(0, 300)}${result.render.prompt.length > 300 ? '…' : ''}${syncNote(sync)}`,
         ].join('\n'),
       }
+    }
+    case 'tasks': {
+      const result = await service.listTasks()
+      if (jsonMode) return { data: result }
+      if (!result.pending.length) return { plain: '没有等待外部 AI 出图的任务。' }
+      return {
+        plain: result.pending.map(task => [
+          `${task.taskId}  ${task.characterName || '（未知角色）'}（${task.characterId}）  ${task.size}  格式：${task.format}  ${task.createdAt}`,
+          `  提示词：${String(task.positive || '').slice(0, 200)}${String(task.positive || '').length > 200 ? '…' : ''}`,
+          `  交图：node cli.js deliver ${task.taskId} <图片路径> [--note 备注]`,
+        ].join('\n')).join('\n\n'),
+      }
+    }
+    case 'deliver': {
+      const taskId = args[0]
+      if (!taskId) throw new AnimeCharError('deliver 需要提供任务 ID。可以先执行 tasks 查看。', 'CLI_USAGE')
+      const imagePath = args[1]
+      if (!imagePath) throw new AnimeCharError('deliver 需要提供图片路径，例如：deliver q1a2b3 ./星野澪.png', 'CLI_USAGE')
+      const result = await service.deliverTask({
+        taskId,
+        filePath: imagePath,
+        note: typeof lastFlag(flags, 'note') === 'string' ? lastFlag(flags, 'note') : undefined,
+        model: typeof lastFlag(flags, 'model') === 'string' ? lastFlag(flags, 'model') : undefined,
+      })
+      const sync = await maybeAutoSync(service, flags)
+      const filePath = resolve(dirname(service.dataPath), result.render.file)
+      if (jsonMode) return { data: { taskId: result.taskId, render: { ...result.render, filePath }, character: result.character }, gitSync: sync || undefined }
+      return {
+        plain: [
+          `已收图：${result.render.id}（任务 ${result.taskId}）`,
+          `尺寸：${result.render.width}x${result.render.height}  格式：${result.render.ext}  来源：${result.render.model}`,
+          `文件：${filePath}`,
+          `画廊：${result.character.name} 现有 ${result.character.gallery.length} 张图${syncNote(sync)}`,
+        ].join('\n'),
+      }
+    }
+    case 'cancel': {
+      const taskId = args[0]
+      if (!taskId) throw new AnimeCharError('cancel 需要提供任务 ID。可以先执行 tasks 查看。', 'CLI_USAGE')
+      const result = await service.cancelTask({ taskId })
+      const sync = await maybeAutoSync(service, flags)
+      if (jsonMode) return { data: { canceled: result.canceled }, gitSync: sync || undefined }
+      return { plain: `已取消外部出图任务：${result.canceled}${syncNote(sync)}` }
     }
     case 'renders': {
       const character = await service.getCharacter(needId())
