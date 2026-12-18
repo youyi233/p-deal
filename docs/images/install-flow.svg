@@ -39,8 +39,8 @@
 
   <text x="432" y="124" class="ih">3. 输入 GitHub 地址</text>
   <text x="432" y="148" class="ib">DSH 会拉取并安装</text>
-  <rect x="432" y="158" width="148" height="34" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
-  <text x="442" y="180" class="ic">github:youyi233/p-deal</text>
+  <rect x="430" y="158" width="158" height="34" rx="6" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="440" y="180" class="ic">github:youyi233/p-deal</text>
 
   <text x="674" y="124" class="ih">4. 启用</text>
   <text x="674" y="148" class="ib">角色工坊</text>
