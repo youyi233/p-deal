@@ -2,6 +2,38 @@
 
 本文件记录每个版本做了什么。每个版本的详细说明在 `docs/releases/` 下。
 
+## 1.1.0 — 2026-12-18
+
+### 新增
+
+- **Git 保存：角色 / 手稿 / 图片分类归档并自动提交推送。** 在设置页填写 Git 仓库地址并启用后，
+  插件把本机数据整理成快照写入本地 `p-deal` 目录（默认 `<数据目录>/p-deal`，可改 `git.dir` 或用
+  `DSH_ANIMECHAR_GIT_DIR`）：`characters/<角色名>-<角色ID>.json`、`prompts/<角色名>-<角色ID>.md`、
+  `images/<角色名>-<角色ID>/<图片>`、`index.json`、`README.md`（自动生成的角色图鉴）、`.gitattributes`
+  （`* -text` 保证图片跨平台字节一致）以及 `.animechar-manifest.json`（受管文件清单，只清理自己写过
+  且已不需要的旧文件，不动用户手工添加的文件）。
+- **静默 2 分钟自动同步。** 面板内维护正在执行的操作数，所有操作结束后且用户停止操作超过
+  `git.idleSeconds`（默认 120 秒，1–3600 可调）自动同步；有改动才 `commit`，`git.autoPush`（默认开）
+  时自动 `push`；失败指数退避重试（最长 10 分钟），`GIT_BUSY` 15 秒后重试。不等待时可在面板顶部
+  Git 徽标点一下立即同步。
+- **CLI 与 Agent 工具。** CLI 新增 `git [status]`、`git enable --repo <地址> [--branch --dir --idle
+  --author-name --author-email --token --no-push]`、`git sync [--message]`、`git disable`，并可
+  `config set git.*`；启用后写命令（create / update / set / render / remove 等）结束即同步一次并
+  在 `--json` 顶层附带 `gitSync`，`--no-sync` 可跳过。Agent 工具新增 `git` / `gitSync` 动作，
+  `saveSettings` 支持 `git.*` 与 `clearGitToken`。
+- **路由与状态。** 新增 `GET /api/animechar/git/status`、`POST /api/animechar/git/sync`、
+  `POST /api/animechar/git/activity`；每次同步结果（时间、提交号、是否推送、脱敏错误）写入
+  `<数据目录>/git-state.json`，面板与 `git status` 共用。
+- **并发与安全。** 同步通过 `<数据目录>/git.lock` 独占锁串行；克隆 / 改名前对齐远端分支
+  （`fetch` + `checkout --force -B` / `reset --hard`），推送被拒时对齐后重试一次；访问令牌只通过临时
+  HTTP 头传给 `git`（不落盘 URL、不进错误与接口输出，错误信息自动脱敏，界面只显示 `****` + 后 4 位），
+  也支持环境变量 `DSH_ANIMECHAR_GIT_TOKEN`；仓库地址中的账号脱敏为 `***@`；拒绝把磁盘根目录、主目录、
+  数据目录、其父目录及图片目录当成 Git 目录，目录非空且不是仓库时返回 `GIT_DIR_NOT_EMPTY` 不删除。
+- **测试新增 7 项（总计 46 项全过）。** 新增 `test/git.test.js` 6 项与 `test/cli.test.js` 1 项，覆盖快照落盘 / 提交 / 推送、无改动不重复
+  提交、远端他人提交对齐且保留非受管文件、改名清理、配置校验与令牌脱敏 / 清空 / 环境变量、不安全目录
+  与非空目录拒绝、面板闲置自动同步与活动重置计时，以及 CLI `git enable/status/sync/disable` 与写命令
+  自动同步（本地裸仓库，离线可跑）。
+
 ## 1.0.1 — 2026-12-18
 
 ### 文档

@@ -59,8 +59,10 @@ function installTools(ctx, service) {
         + '（SD 标签、NovelAI、Midjourney、自然语言），并可调用已配置的图像服务生成图片。',
       '操作：schema 查看全部字段与可选值；state 列出角色；create/update/remove 管理角色；'
         + 'prompt 取提示词；render 生成图片；suggest 用当前 DSH 模型把一句中文描述补全成角色参数；'
-        + 'export 输出可交给外部 AI 的 Markdown 设定手稿；settings/saveSettings 读写图像服务配置。',
-      '角色数据保存在本机 ~/.dsh-animechar/data.json。',
+        + 'export 输出可交给外部 AI 的 Markdown 设定手稿；settings/saveSettings 读写图像服务与 Git 保存配置；'
+        + 'git 查看 Git 保存状态；gitSync 立即把角色 / 手稿 / 图片分类写入本地 p-deal 仓库并提交推送。',
+      '角色数据保存在本机 ~/.dsh-animechar/data.json。启用 Git 保存后，写入操作结束后静默 2 分钟'
+        + '（可配置）会自动提交推送；Git 地址、分支、令牌在 settings.git 里配置。',
     ].join(' '),
     output,
     parameters: {
@@ -73,6 +75,7 @@ function installTools(ctx, service) {
           enum: [
             'schema', 'state', 'get', 'create', 'update', 'remove', 'duplicate',
             'prompt', 'render', 'removeRender', 'suggest', 'export', 'settings', 'saveSettings',
+            'git', 'gitSync',
           ],
           description: '要执行的操作。',
         },
@@ -100,11 +103,12 @@ function installTools(ctx, service) {
         seed: { type: 'integer', minimum: 0, maximum: 2147483647, description: 'render 的可选随机种子。' },
         note: { type: 'string', description: 'render 记录的备注（最多 200 字）。' },
         renderId: { type: 'string', description: 'removeRender 要删除的生成记录 ID。' },
+        message: { type: 'string', description: 'gitSync 的提交说明（可选，最多 500 字）。' },
         settings: {
           type: 'object',
           additionalProperties: true,
-          description: 'saveSettings 的配置补丁：{provider, openai:{baseUrl, model, apiKey?, timeoutMs}, sdwebui:{baseUrl, steps, cfgScale, sampler, timeoutMs}, clearApiKey?}。'
-            + 'apiKey 留空表示保持原值，clearApiKey: true 表示清空。',
+          description: 'saveSettings 的配置补丁：{provider, openai:{baseUrl, model, apiKey?, timeoutMs}, sdwebui:{baseUrl, steps, cfgScale, sampler, timeoutMs}, git:{enabled, repoUrl, branch, dir, autoPush, idleSeconds, authorName, authorEmail, token?}, clearApiKey?, clearGitToken?}。'
+            + 'apiKey / git.token 留空表示保持原值，clearApiKey / clearGitToken: true 表示清空。',
         },
       },
     },
@@ -179,6 +183,12 @@ function installTools(ctx, service) {
           return (await service.view()).settings
         case 'saveSettings':
           return summarize(await service.saveSettings(args.settings || {}))
+        case 'git':
+          return service.gitStatus()
+        case 'gitSync': {
+          const sync = await service.syncGit({ message: args.message, reason: 'tool' })
+          return { ok: true, sync, git: await service.gitStatus() }
+        }
         default:
           throw new AnimeCharError(`未知操作：${args.action}`, 'UNKNOWN_ACTION')
       }
@@ -197,6 +207,8 @@ function summarize(result) {
 
 export function apply(ctx, config = {}) {
   const service = createAnimeCharService({ ctx, options: config })
+  // 插件卸载 / DSH 退出时清掉闲置同步计时器。
+  if (typeof ctx.effect === 'function') ctx.effect(() => () => service.dispose())
 
   function route(path, methods, handler) {
     ctx.effect(() => ctx.connection.fetch.register({
@@ -282,6 +294,19 @@ export function apply(ctx, config = {}) {
     const body = await readJson(request)
     return json(service.previewPrompts(body))
   })
+
+  route('/git/status', 'GET', async () => json(await service.gitStatus()))
+
+  route('/git/sync', 'POST', async request => {
+    const body = await readJson(request)
+    const sync = await service.syncGit({
+      message: typeof body.message === 'string' ? body.message : undefined,
+      reason: 'manual',
+    })
+    return json({ ...sync, view: await service.view() })
+  })
+
+  route('/git/activity', 'POST', async () => json(service.noteActivity()))
 
   route('/image', 'GET', async request => {
     const url = new URL(request.url)

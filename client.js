@@ -27,6 +27,7 @@ window.__ModuleLoader__.load({
       user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20a7.5 7.5 0 0 1 15 0',
       cheat: 'M9 6 4 12l5 6M15 6l5 6-5 6',
       reset: 'M4 12a8 8 0 1 0 2.4-5.7M4 5v4h4',
+      git: 'M6 3v12M18 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6M6 15a3 3 0 1 0 0 6 3 3 0 0 0 0-6M18 9a9 9 0 0 1-9 9',
     }
 
     function Icon({ name, size = 15 }) {
@@ -116,6 +117,37 @@ window.__ModuleLoader__.load({
     function providerLabel(settings, id) {
       const found = (settings?.providers || []).find(item => item.id === id)
       return found ? found.label : (id || '')
+    }
+
+    function gitChipText(git, busy) {
+      if (!git) return ''
+      if (busy || git.syncing) return '同步中…'
+      if (git.dirty) return git.lastSync?.lastOk === false ? '同步失败' : '待同步'
+      if (git.lastSync?.lastOk === false) return '同步失败'
+      if (git.lastSync?.lastSyncAt) return 'Git 已同步 ' + shortTime(git.lastSync.lastSyncAt)
+      return 'Git 未同步'
+    }
+
+    function gitChipTitle(git) {
+      if (!git) return ''
+      const last = git.lastSync || {}
+      const lines = ['Git 保存：' + (git.repoUrl || '未填写仓库地址')]
+      lines.push('分支 ' + (git.branch || 'main') + ' · 本地目录 ' + (git.dir || ''))
+      if (last.lastOk === false && last.lastError) lines.push('上次失败：' + last.lastError.message)
+      else if (last.lastSyncAt) lines.push('上次同步：' + last.lastSyncAt + (last.commit ? ' · 提交 ' + last.commit : ''))
+      lines.push('点击立即同步')
+      return lines.join('\n')
+    }
+
+    function gitSummaryText(git) {
+      if (!git) return ''
+      const parts = ['本地目录：' + (git.dir || '')]
+      if (git.syncing) parts.push('正在同步…')
+      else if (git.dirty) parts.push('有改动等待同步')
+      const last = git.lastSync || {}
+      if (last.lastOk === false && last.lastError) parts.push('上次同步失败：' + last.lastError.message)
+      else if (last.lastSyncAt) parts.push('上次同步：' + shortTime(last.lastSyncAt) + (last.commit ? '（' + last.commit + (last.pushed ? '，已推送' : '') + '）' : ''))
+      return parts.join(' · ')
     }
 
     function imageSrc(render) {
@@ -367,7 +399,7 @@ window.__ModuleLoader__.load({
               h(Icon, { name: creating ? 'refresh' : 'plus' }), creating ? '创建中…' : '创建角色'))))
     }
 
-    function SettingsDialog({ settings, onClose, onSaved, flash }) {
+    function SettingsDialog({ settings, git, onClose, onSaved, flash }) {
       const [provider, setProvider] = useState(settings.provider || 'placeholder')
       const [openai, setOpenai] = useState({
         baseUrl: settings.openai.baseUrl || '',
@@ -382,10 +414,57 @@ window.__ModuleLoader__.load({
         sampler: settings.sdwebui.sampler || '',
         timeoutMs: String(settings.sdwebui.timeoutMs || 300000),
       })
+      const gitSource = settings.git || {}
+      const [gitForm, setGitForm] = useState({
+        enabled: Boolean(gitSource.enabled),
+        repoUrl: gitSource.repoUrl || '',
+        branch: gitSource.branch || 'main',
+        dir: gitSource.dir || '',
+        autoPush: gitSource.autoPush !== false,
+        idleSeconds: String(gitSource.idleSeconds ?? 120),
+        authorName: gitSource.authorName || 'dsh-animechar',
+        authorEmail: gitSource.authorEmail || 'dsh-animechar@users.noreply.local',
+        token: '',
+      })
       const [clearKey, setClearKey] = useState(false)
+      const [clearGitToken, setClearGitToken] = useState(false)
       const [saving, setSaving] = useState(false)
+      const [syncing, setSyncing] = useState(false)
       const [error, setError] = useState('')
       const pendingRef = useRef(false)
+      const gitInfo = settings.git || {}
+
+      function buildPatch() {
+        return {
+          provider,
+          openai: {
+            baseUrl: openai.baseUrl,
+            model: openai.model,
+            timeoutMs: Number(openai.timeoutMs),
+            ...(openai.apiKey.trim() ? { apiKey: openai.apiKey.trim() } : {}),
+          },
+          sdwebui: {
+            baseUrl: sdwebui.baseUrl,
+            steps: Number(sdwebui.steps),
+            cfgScale: Number(sdwebui.cfgScale),
+            sampler: sdwebui.sampler,
+            timeoutMs: Number(sdwebui.timeoutMs),
+          },
+          git: {
+            enabled: gitForm.enabled,
+            repoUrl: gitForm.repoUrl.trim(),
+            branch: gitForm.branch.trim() || 'main',
+            dir: gitForm.dir.trim(),
+            autoPush: gitForm.autoPush,
+            idleSeconds: Number(gitForm.idleSeconds),
+            authorName: gitForm.authorName.trim() || 'dsh-animechar',
+            authorEmail: gitForm.authorEmail.trim() || 'dsh-animechar@users.noreply.local',
+            ...(gitForm.token.trim() ? { token: gitForm.token.trim() } : {}),
+          },
+          clearApiKey: clearKey,
+          clearGitToken,
+        }
+      }
 
       async function save() {
         if (pendingRef.current) return
@@ -393,24 +472,9 @@ window.__ModuleLoader__.load({
         setSaving(true)
         setError('')
         try {
-          const patch = {
-            provider,
-            openai: {
-              baseUrl: openai.baseUrl,
-              model: openai.model,
-              timeoutMs: Number(openai.timeoutMs),
-              ...(openai.apiKey.trim() ? { apiKey: openai.apiKey.trim() } : {}),
-            },
-            sdwebui: {
-              baseUrl: sdwebui.baseUrl,
-              steps: Number(sdwebui.steps),
-              cfgScale: Number(sdwebui.cfgScale),
-              sampler: sdwebui.sampler,
-              timeoutMs: Number(sdwebui.timeoutMs),
-            },
-            clearApiKey: clearKey,
-          }
-          const result = await api('/settings/save', patch)
+          const result = await api('/settings/save', buildPatch())
+          setGitForm(current => ({ ...current, token: '' }))
+          setClearGitToken(false)
           flash('设置已保存')
           onSaved(result.view)
         } catch (saveError) {
@@ -419,6 +483,47 @@ window.__ModuleLoader__.load({
         } finally {
           pendingRef.current = false
           setSaving(false)
+        }
+      }
+
+      async function saveAndSync() {
+        if (pendingRef.current) return
+        pendingRef.current = true
+        setSaving(true)
+        setSyncing(true)
+        setError('')
+        try {
+          let saved
+          try {
+            saved = await api('/settings/save', buildPatch())
+          } catch (saveError) {
+            setError(saveError.message)
+            flash(saveError.message, 'error')
+            return
+          }
+          setGitForm(current => ({ ...current, token: '' }))
+          setClearGitToken(false)
+          onSaved(saved.view, { close: false })
+          try {
+            const result = await api('/git/sync', {})
+            if (result.committed) {
+              flash(result.pushed
+                ? `已同步并推送：${result.commit}（${result.counts.files} 个文件）`
+                : `已提交到本地仓库：${result.commit}（未推送）`)
+            } else if (result.pushed) {
+              flash('远端已是最新')
+            } else {
+              flash('没有需要同步的改动')
+            }
+            onSaved(result.view || saved.view)
+          } catch (syncError) {
+            setError(syncError.message)
+            flash(syncError.message, 'error')
+          }
+        } finally {
+          pendingRef.current = false
+          setSaving(false)
+          setSyncing(false)
         }
       }
 
@@ -487,10 +592,67 @@ window.__ModuleLoader__.load({
                   h('input', { type: 'checkbox', checked: clearKey, onChange: event => setClearKey(event.target.checked) }),
                   h('span', null, '清空已保存的 API Key'))
                 : null),
-            h('div', { className: 'ac-form-note' }, '密钥只保存在本机 ~/.dsh-animechar/config.json，接口只返回脱敏后的提示；也可以用环境变量 DSH_ANIMECHAR_IMAGE_KEY 提供，优先级更高。')),
+            h('div', { className: 'ac-form-note' }, '密钥只保存在本机 ~/.dsh-animechar/config.json，接口只返回脱敏后的提示；也可以用环境变量 DSH_ANIMECHAR_IMAGE_KEY 提供，优先级更高。'),
+            h('div', { className: 'ac-section-title' }, 'Git 保存（p-deal 仓库）'),
+            h('div', { className: 'ac-form-note' }, '启用后，角色 JSON 保存到 characters/、设定手稿保存到 prompts/、生成图片保存到 images/<角色名>-<角色ID>/，全部放在本地 p-deal 仓库目录。写入操作结束并静默超过设定秒数后自动提交，勾选自动推送时同时 push。'),
+            h('div', { className: 'ac-form-grid' },
+              h('label', { className: 'ac-check-row' },
+                h('input', { type: 'checkbox', checked: gitForm.enabled, onChange: event => setGitForm({ ...gitForm, enabled: event.target.checked }) }),
+                h('span', null, '启用 Git 保存与静默自动同步')),
+              h('label', { className: 'ac-form-row ac-form-wide' },
+                h('span', null, 'Git 仓库地址'),
+                h('input', {
+                  className: 'ac-input',
+                  value: gitForm.repoUrl,
+                  placeholder: 'https://github.com/youyi233/p-deal-data.git 或 git@github.com:you/p-deal-data.git',
+                  onChange: event => setGitForm({ ...gitForm, repoUrl: event.target.value }),
+                })),
+              h('label', { className: 'ac-form-row' },
+                h('span', null, '分支'),
+                h('input', { className: 'ac-input', value: gitForm.branch, placeholder: 'main', onChange: event => setGitForm({ ...gitForm, branch: event.target.value }) })),
+              h('label', { className: 'ac-form-row' },
+                h('span', null, '静默等待（秒）'),
+                h('input', { className: 'ac-input', value: gitForm.idleSeconds, inputMode: 'numeric', placeholder: '120', onChange: event => setGitForm({ ...gitForm, idleSeconds: event.target.value }) })),
+              h('label', { className: 'ac-form-row ac-form-wide' },
+                h('span', null, '本地目录（留空默认 ~/.dsh-animechar/p-deal）'),
+                h('input', { className: 'ac-input', value: gitForm.dir, placeholder: '~/.dsh-animechar/p-deal', onChange: event => setGitForm({ ...gitForm, dir: event.target.value }) })),
+              h('label', { className: 'ac-form-row' },
+                h('span', null, '提交作者名'),
+                h('input', { className: 'ac-input', value: gitForm.authorName, placeholder: 'dsh-animechar', onChange: event => setGitForm({ ...gitForm, authorName: event.target.value }) })),
+              h('label', { className: 'ac-form-row' },
+                h('span', null, '提交作者邮箱'),
+                h('input', { className: 'ac-input', value: gitForm.authorEmail, placeholder: 'dsh-animechar@users.noreply.local', onChange: event => setGitForm({ ...gitForm, authorEmail: event.target.value }) })),
+              h('label', { className: 'ac-form-row ac-form-wide' },
+                h('span', null, '访问令牌（可选）'),
+                h('input', {
+                  className: 'ac-input',
+                  type: 'password',
+                  autoComplete: 'off',
+                  value: gitForm.token,
+                  placeholder: gitInfo.tokenFromEnv
+                    ? '当前由环境变量 DSH_ANIMECHAR_GIT_TOKEN 提供'
+                    : (gitInfo.tokenSet ? `已设置 ${gitInfo.tokenHint}，留空保持不变` : '公开仓库或已配置 SSH / Git 凭据时可留空'),
+                  onChange: event => setGitForm({ ...gitForm, token: event.target.value }),
+                })),
+              gitInfo.tokenSet && !gitInfo.tokenFromEnv
+                ? h('label', { className: 'ac-check-row' },
+                  h('input', { type: 'checkbox', checked: clearGitToken, onChange: event => setClearGitToken(event.target.checked) }),
+                  h('span', null, '清空已保存的访问令牌'))
+                : null,
+              h('label', { className: 'ac-check-row' },
+                h('input', { type: 'checkbox', checked: gitForm.autoPush, onChange: event => setGitForm({ ...gitForm, autoPush: event.target.checked }) }),
+                h('span', null, '提交后自动推送到远端（取消勾选则只提交到本地仓库）'))),
+            h('div', { className: 'ac-form-note' }, gitSummaryText(git) || '还没有同步过。')),
           h('div', { className: 'ac-modal-foot' },
             h('span', { className: 'ac-foot-note' }, '保存后立即生效，不需要重启 DSH'),
             h('button', { type: 'button', className: 'ac-btn', onClick: onClose, disabled: saving }, '取消'),
+            h('button', {
+              type: 'button',
+              className: 'ac-btn',
+              onClick: saveAndSync,
+              disabled: saving,
+              title: '保存设置并立即把角色、手稿、图片写入 p-deal 仓库，提交并推送',
+            }, h(Icon, { name: syncing ? 'refresh' : 'git' }), syncing ? '同步中…' : '保存并立即同步'),
             h('button', { type: 'button', className: 'ac-btn ac-btn-primary', onClick: save, disabled: saving },
               h(Icon, { name: saving ? 'refresh' : 'save' }), saving ? '保存中…' : '保存设置'))))
     }
@@ -620,6 +782,7 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = useState('')
       const [newOpen, setNewOpen] = useState(false)
       const [settingsOpen, setSettingsOpen] = useState(false)
+      const [gitBusy, setGitBusy] = useState(false)
       const [lightbox, setLightbox] = useState(null)
       const [armed, setArmed] = useState('')
       const pendingRef = useRef('')
@@ -655,6 +818,38 @@ window.__ModuleLoader__.load({
         window.addEventListener('focus', onFocus)
         return () => window.removeEventListener('focus', onFocus)
       }, [load])
+
+      const gitEnabled = Boolean(state?.git?.enabled)
+      // 启用 Git 保存后每 6 秒刷新一次同步状态（静默同步发生在后台，界面不需要手动刷新）。
+      useEffect(() => {
+        if (!gitEnabled) return undefined
+        const timer = window.setInterval(async () => {
+          try {
+            const status = await api('/git/status')
+            setState(prev => (prev ? { ...prev, git: status } : prev))
+          } catch {
+            // 轮询失败忽略，下次再试
+          }
+        }, 6000)
+        return () => window.clearInterval(timer)
+      }, [gitEnabled])
+
+      // 用户仍在操作（点击 / 键盘）时通知后端把闲置同步计时往后推。
+      useEffect(() => {
+        let last = 0
+        const ping = () => {
+          const now = Date.now()
+          if (now - last < 12000) return
+          last = now
+          api('/git/activity', {}).catch(() => {})
+        }
+        window.addEventListener('pointerdown', ping, true)
+        window.addEventListener('keydown', ping, true)
+        return () => {
+          window.removeEventListener('pointerdown', ping, true)
+          window.removeEventListener('keydown', ping, true)
+        }
+      }, [])
 
       const characters = state?.characters || []
       const schema = state?.schema
@@ -937,6 +1132,32 @@ window.__ModuleLoader__.load({
         flash(ok ? label + '已复制' : '复制失败，请手动选择文本复制', ok ? 'ok' : 'warn')
       }
 
+      async function handleGitSync() {
+        if (gitBusy) return
+        setGitBusy(true)
+        try {
+          const result = await api('/git/sync', {})
+          if (result.view) setState(result.view)
+          else await load()
+          if (result.committed) {
+            flash(result.pushed
+              ? `已同步并推送：${result.commit}（${result.counts.files} 个文件）`
+              : `已提交到本地仓库：${result.commit}（未推送）`)
+          } else if (result.pushed) {
+            flash('远端已是最新')
+          } else {
+            flash('没有需要同步的改动')
+          }
+          setError('')
+        } catch (syncError) {
+          setError(syncError.message)
+          flash(syncError.message, 'error')
+          await load()
+        } finally {
+          setGitBusy(false)
+        }
+      }
+
       function handleCreated(view, character) {
         setNewOpen(false)
         resetDraftFrom(character, view)
@@ -953,6 +1174,7 @@ window.__ModuleLoader__.load({
 
       const currentProvider = state.settings?.provider || 'placeholder'
       const providerName = providerLabel(state.settings, currentProvider)
+      const git = state.git || null
 
       function buildHead() {
         return h('div', { className: 'ac-head' },
@@ -960,6 +1182,21 @@ window.__ModuleLoader__.load({
             h('h1', null, '二次元角色工坊'),
             h('p', { className: 'ac-sub' }, '用参数捏出角色，实时组合准确提示词，再交给 AI 生成图片 · 数据保存在本机')),
           h('div', { className: 'ac-head-actions' },
+            git && git.enabled
+              ? h('button', {
+                type: 'button',
+                className: cx(
+                  'ac-git-chip',
+                  (gitBusy || git.syncing) && 'busy',
+                  git.lastSync?.lastOk === false && 'bad',
+                  git.dirty && git.lastSync?.lastOk !== false && 'dirty',
+                ),
+                title: gitChipTitle(git),
+                disabled: Boolean(gitBusy || git.syncing),
+                onClick: handleGitSync,
+              }, h(Icon, { name: 'git', size: 14 }), h('span', null, gitChipText(git, gitBusy)),
+              git.dirty ? h('span', { className: 'ac-git-dot' }) : null)
+              : null,
             h('button', { type: 'button', className: 'ac-btn', onClick: () => load(), title: '重新读取角色数据（外部 CLI 修改后点这里）' },
               h(Icon, { name: 'refresh' }), '刷新'),
             h('button', { type: 'button', className: 'ac-btn', onClick: () => setSettingsOpen(true) },
@@ -1168,8 +1405,12 @@ window.__ModuleLoader__.load({
         settingsOpen
           ? h(SettingsDialog, {
             settings: state.settings,
+            git: state.git,
             onClose: () => setSettingsOpen(false),
-            onSaved: view => { setState(view); setSettingsOpen(false) },
+            onSaved: (view, options) => {
+              setState(view)
+              if (!options || options.close !== false) setSettingsOpen(false)
+            },
             flash,
           })
           : null,
@@ -1211,6 +1452,13 @@ window.__ModuleLoader__.load({
       .ac-head h1 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: .2px; }
       .ac-sub { margin: 4px 0 0; color: var(--ac-faint); font-size: 12px; }
       .ac-head-actions { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      .ac-git-chip { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 9px; border: 1px solid var(--ac-line); border-radius: 8px; background: var(--ac-raised); color: var(--ac-faint); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+      .ac-git-chip:hover:not(:disabled) { border-color: var(--ac-line-strong); color: var(--ac-ink); }
+      .ac-git-chip:disabled { cursor: progress; opacity: .85; }
+      .ac-git-chip.busy { color: var(--ac-accent); border-color: var(--ac-accent); }
+      .ac-git-chip.dirty { color: var(--ac-warn); border-color: color-mix(in srgb, var(--ac-warn) 45%, transparent); }
+      .ac-git-chip.bad { color: var(--ac-danger); border-color: color-mix(in srgb, var(--ac-danger) 45%, transparent); }
+      .ac-git-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .85; }
       .ac-banner { display: flex; align-items: center; gap: 8px; margin: 0 18px 8px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--ac-danger) 35%, transparent); background: color-mix(in srgb, var(--ac-danger) 7%, transparent); color: var(--ac-danger); border-radius: 9px; font-size: 12px; }
       .ac-banner span { flex: 1; min-width: 0; word-break: break-word; }
       .ac-alert { display: flex; align-items: flex-start; gap: 7px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--ac-danger) 35%, transparent); background: color-mix(in srgb, var(--ac-danger) 7%, transparent); color: var(--ac-danger); border-radius: 9px; font-size: 12px; }

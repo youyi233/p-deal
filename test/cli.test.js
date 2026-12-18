@@ -41,6 +41,27 @@ async function exec(args, { expectCode = 0 } = {}) {
   }
 }
 
+async function gitExec(args, { cwd } = {}) {
+  try {
+    const { stdout } = await execFileAsync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        LC_ALL: 'C',
+        GIT_AUTHOR_NAME: 'Test',
+        GIT_AUTHOR_EMAIL: 'test@example.com',
+        GIT_COMMITTER_NAME: 'Test',
+        GIT_COMMITTER_EMAIL: 'test@example.com',
+      },
+    })
+    return { stdout }
+  } catch (error) {
+    throw new Error(`git ${args.join(' ')} 失败：${error.stderr || error.message}`)
+  }
+}
+
 async function runJson(args, options) {
   const { stdout } = await exec([...args, '--json'], options)
   const parsed = JSON.parse(stdout.trim())
@@ -194,6 +215,74 @@ test('config 查看与设置（API Key 脱敏）', async () => {
 
   const plain = await exec(['config', ...common])
   assert.ok(plain.stdout.includes('"provider": "openai"'))
+})
+
+test('git enable / status / sync / disable 与写命令自动同步（本地裸仓库）', async () => {
+  const { root, data, config } = await makeEnv()
+  const bare = join(root, 'remote.git')
+  await gitExec(['init', '--bare', bare])
+  await gitExec(['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd: bare })
+  const repoDir = join(root, 'p-deal')
+  const common = ['--data', data, '--config', config]
+
+  const before = await runJson(['git', 'status', ...common])
+  assert.equal(before.data.enabled, false)
+  const notEnabled = await runJson(['git', 'sync', ...common], { expectCode: 1 })
+  assert.equal(notEnabled.ok, false)
+  assert.equal(notEnabled.error.code, 'GIT_DISABLED')
+
+  const enabled = await runJson(['git', 'enable', '--repo', bare, '--dir', repoDir, '--branch', 'main', ...common])
+  assert.equal(enabled.data.settings.enabled, true)
+  assert.equal(enabled.data.sync.ok, true)
+  assert.equal(enabled.data.sync.committed, true)
+  assert.equal(enabled.data.sync.pushed, true)
+  assert.ok((await stat(join(repoDir, 'README.md'))).isFile())
+
+  // 写命令自动同步：创建角色后远端多一条提交，JSON 输出里带 gitSync
+  const created = await runJson(['create', '--name', '小葵', '--preset', 'genkiIdol', ...common])
+  assert.equal(created.ok, true)
+  assert.equal(created.gitSync.ok, true)
+  assert.equal(created.gitSync.committed, true)
+  assert.equal(created.gitSync.pushed, true)
+  const treeAfterCreate = (await gitExec(['--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'])).stdout
+  assert.ok(treeAfterCreate.includes(`characters/小葵-${created.data.id}.json`))
+  assert.ok(treeAfterCreate.includes(`prompts/小葵-${created.data.id}.md`))
+
+  // --no-sync 只写本地，不提交
+  const countBefore = Number((await gitExec(['--git-dir', bare, 'rev-list', '--count', 'main'])).stdout.trim())
+  const skipped = await runJson(['set', created.data.id, 'hairColor=blue', '--no-sync', ...common])
+  assert.equal(skipped.gitSync, undefined)
+  assert.equal(skipped.data.fields.hairColor, 'blue')
+  const countAfterSkip = Number((await gitExec(['--git-dir', bare, 'rev-list', '--count', 'main'])).stdout.trim())
+  assert.equal(countAfterSkip, countBefore)
+
+  // 手动 git sync 使用自定提交说明，把跳过的改动补上
+  const manual = await runJson(['git', 'sync', '--message', '手动同步', ...common])
+  assert.equal(manual.data.ok, true)
+  assert.equal(manual.data.committed, true)
+  assert.equal(manual.data.message, '手动同步')
+  const subject = (await gitExec(['--git-dir', bare, 'log', '-1', '--format=%s', 'main'])).stdout.trim()
+  assert.equal(subject, '手动同步')
+  const syncedJson = JSON.parse((await gitExec(['--git-dir', bare, 'show', `main:characters/小葵-${created.data.id}.json`])).stdout)
+  assert.equal(syncedJson.fields.hairColor, 'blue')
+
+  const status = await runJson(['git', 'status', ...common])
+  assert.equal(status.data.dirty, false)
+  assert.equal(status.data.lastSync.lastOk, true)
+  const plainStatus = await exec(['git', 'status', ...common])
+  assert.ok(plainStatus.stdout.includes('Git 保存：已启用'))
+  const plainSync = await exec(['git', 'sync', ...common])
+  assert.ok(plainSync.stdout.includes('没有需要同步的改动'))
+
+  const rendered = await runJson(['render', created.data.id, '--provider', 'placeholder', ...common])
+  assert.equal(rendered.gitSync.committed, true)
+  const treeAfterRender = (await gitExec(['--git-dir', bare, 'ls-tree', '-r', '--name-only', 'main'])).stdout
+  assert.ok(treeAfterRender.includes(`images/小葵-${created.data.id}/${rendered.data.render.fileName}`))
+
+  const disabled = await runJson(['git', 'disable', ...common])
+  assert.equal(disabled.data.settings.enabled, false)
+  const afterDisable = await runJson(['duplicate', created.data.id, ...common])
+  assert.equal(afterDisable.gitSync, undefined)
 })
 
 test('错误处理：JSON 模式返回 ok:false 与退出码 1，纯文本写到 stderr', async () => {

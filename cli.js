@@ -35,11 +35,22 @@ const HELP = `dsh-animechar ${PLUGIN_VERSION} — 二次元角色工坊命令行
   config set provider placeholder|sdwebui|openai
   config set openai.baseUrl|openai.model|openai.apiKey|sdwebui.baseUrl|sdwebui.sampler <值>
   config set openai.timeoutMs|openai.clearApiKey|sdwebui.steps|sdwebui.cfgScale|sdwebui.timeoutMs <值>
+  config set git.enabled|git.autoPush true|false  ·  git.repoUrl|git.branch|git.dir <值>
+  config set git.idleSeconds|git.authorName|git.authorEmail|git.token <值>  ·  git.clearToken true
+
+Git 保存（p-deal 仓库，角色 / 手稿 / 图片分类保存）：
+  git [status]                               查看 Git 保存状态（仓库、分支、本地目录、上次同步）
+  git enable --repo <Git地址> [--branch main] [--dir 本地目录] [--idle 120]
+             [--author-name 名称] [--author-email 邮箱] [--token 令牌] [--no-push]
+                                             启用 Git 保存并立即同步一次（提交并按需推送）
+  git sync [--message 提交说明]               立即把数据分类写入本地 p-deal 仓库并提交推送
+  git disable                                关闭 Git 保存（不再自动同步，数据仍在本机）
 
 全局参数：
   --json            以 {"ok":true,"data":...} / {"ok":false,"error":{...}} 输出，便于程序解析
   --data <文件>     指定数据文件（默认 ~/.dsh-animechar/data.json，或环境变量 DSH_ANIMECHAR_DATA）
   --config <文件>   指定配置文件（默认 ~/.dsh-animechar/config.json，或环境变量 DSH_ANIMECHAR_CONFIG）
+  --no-sync         本次写操作后不自动同步 Git（启用 Git 保存时，默认每个写命令都会同步一次）
   --help, help      显示本帮助
   --version         显示版本号
 
@@ -51,12 +62,17 @@ const HELP = `dsh-animechar ${PLUGIN_VERSION} — 二次元角色工坊命令行
   dsh-animechar render <id> --provider placeholder --json
   dsh-animechar config set provider sdwebui
   dsh-animechar render <id> --seed 42 --json
+  dsh-animechar git enable --repo https://github.com/youyi233/p-deal-data.git --idle 120 --json
+  dsh-animechar git sync --message "更新角色设定" --json
 
-数据与配置保存在本机 ~/.dsh-animechar/；图像密钥可用环境变量 DSH_ANIMECHAR_IMAGE_KEY 提供（优先级高于配置文件）。
+数据与配置保存在本机 ~/.dsh-animechar/；图像密钥可用环境变量 DSH_ANIMECHAR_IMAGE_KEY 提供，
+Git 访问令牌可用环境变量 DSH_ANIMECHAR_GIT_TOKEN 提供（都优先于配置文件）。
+启用 Git 保存后，角色存到 <本地目录>/characters/、手稿存到 prompts/、图片存到 images/<角色名>-<角色ID>/，
+写入命令结束时会自动提交推送；插件面板内则是在所有操作停手 2 分钟（可配置）后自动同步。
 退出码：0 成功；1 参数/业务错误；2 未预期的内部错误。`
 
 // 这些开关不带参数值，后面跟的命令名不能被它们吞掉。
-const BOOLEAN_FLAGS = new Set(['json', 'help', 'h', 'version', 'V', 'clearApiKey'])
+const BOOLEAN_FLAGS = new Set(['json', 'help', 'h', 'version', 'V', 'clearApiKey', 'no-sync', 'no-push'])
 
 function parseArgv(argv) {
   const flags = {}
@@ -208,11 +224,49 @@ function configPatchFromPairs(pairs) {
         throw new AnimeCharError(`未知配置项：${key}`, 'CLI_USAGE')
       }
       patch.sdwebui = { ...(patch.sdwebui || {}), [sub]: ['steps', 'cfgScale', 'timeoutMs'].includes(sub) ? Number(raw) : raw }
+    } else if (key.startsWith('git.')) {
+      const sub = key.slice('git.'.length)
+      const truthy = raw !== 'false' && raw !== '0'
+      if (sub === 'enabled' || sub === 'autoPush') {
+        patch.git = { ...(patch.git || {}), [sub]: truthy }
+      } else if (sub === 'idleSeconds') {
+        patch.git = { ...(patch.git || {}), idleSeconds: Number(raw) }
+      } else if (['repoUrl', 'branch', 'dir', 'authorName', 'authorEmail', 'token'].includes(sub)) {
+        patch.git = { ...(patch.git || {}), [sub]: raw }
+      } else if (sub === 'clearToken' || sub === 'clearGitToken') {
+        patch.clearGitToken = truthy
+      } else {
+        throw new AnimeCharError(`未知配置项：${key}`, 'CLI_USAGE')
+      }
+    } else if (key === 'clearGitToken') {
+      patch.clearGitToken = raw !== 'false' && raw !== '0'
     } else {
       throw new AnimeCharError(`未知配置项：${key}`, 'CLI_USAGE')
     }
   }
   return patch
+}
+
+function syncNote(sync) {
+  if (!sync) return ''
+  if (sync.ok === false) return `\nGit 同步失败：${sync.error?.message || '未知错误'}`
+  if (sync.committed) return `\nGit：已同步${sync.pushed ? '并推送' : '到本地仓库'}，提交 ${sync.commit}`
+  if (sync.pushed) return '\nGit：远端已是最新'
+  return '\nGit：没有需要同步的改动'
+}
+
+// CLI 进程是一次性的：启用 Git 保存时，写命令结束后立即同步一次（--no-sync 可跳过）。
+async function maybeAutoSync(service, flags) {
+  const skip = flags['no-sync'] === true || flags['no-sync'] === 'true'
+  if (skip) return null
+  const status = await service.gitStatus()
+  if (!status.enabled || !status.repoUrl) return null
+  try {
+    return await service.syncGit({ reason: 'cli' })
+  } catch (error) {
+    process.stderr.write(`Git 同步失败：${error?.message || '未知错误'}\n`)
+    return { ok: false, error: { message: error?.message || '同步失败', code: error?.code || 'GIT_SYNC_FAILED' } }
+  }
 }
 
 async function run(argv) {
@@ -231,6 +285,8 @@ async function run(argv) {
       dataPath: lastFlag(flags, 'data'),
       configPath: lastFlag(flags, 'config'),
       env: process.env,
+      // CLI 是短命进程，不走插件里的闲置计时器，而是写命令结束时主动同步。
+      autoSync: false,
     },
   })
 
@@ -297,9 +353,10 @@ async function run(argv) {
         presetId: lastFlag(flags, 'preset'),
         fields,
       })
-      if (jsonMode) return { data: result.character }
+      const sync = await maybeAutoSync(service, flags)
+      if (jsonMode) return { data: result.character, gitSync: sync || undefined }
       return {
-        plain: `已创建：${result.character.name}\nID：${result.character.id}\n\n提示词（sd）：\n${result.character.prompts.formats.sd.positive}`,
+        plain: `已创建：${result.character.name}\nID：${result.character.id}\n\n提示词（sd）：\n${result.character.prompts.formats.sd.positive}${syncNote(sync)}`,
       }
     }
     case 'update':
@@ -315,19 +372,22 @@ async function run(argv) {
         brief: brief !== undefined ? brief : lastFlag(flags, 'brief'),
         fields: Object.keys(fields).length ? fields : undefined,
       })
-      if (jsonMode) return { data: result.character }
-      return { plain: `已更新：${result.character.name}（${result.character.id}）` }
+      const sync = await maybeAutoSync(service, flags)
+      if (jsonMode) return { data: result.character, gitSync: sync || undefined }
+      return { plain: `已更新：${result.character.name}（${result.character.id}）${syncNote(sync)}` }
     }
     case 'duplicate': {
       const result = await service.duplicateCharacter({ id: needId() })
-      if (jsonMode) return { data: result.character }
-      return { plain: `已复制为：${result.character.name}\nID：${result.character.id}` }
+      const sync = await maybeAutoSync(service, flags)
+      if (jsonMode) return { data: result.character, gitSync: sync || undefined }
+      return { plain: `已复制为：${result.character.name}\nID：${result.character.id}${syncNote(sync)}` }
     }
     case 'remove': {
       const id = needId()
       const result = await service.removeCharacter({ id })
-      if (jsonMode) return { data: { removed: result.removed } }
-      return { plain: `已删除角色：${id}` }
+      const sync = await maybeAutoSync(service, flags)
+      if (jsonMode) return { data: { removed: result.removed }, gitSync: sync || undefined }
+      return { plain: `已删除角色：${id}${syncNote(sync)}` }
     }
     case 'prompt': {
       const character = await service.getCharacter(needId())
@@ -354,13 +414,14 @@ async function run(argv) {
         note: typeof lastFlag(flags, 'note') === 'string' ? lastFlag(flags, 'note') : undefined,
       })
       const filePath = resolve(dirname(service.dataPath), result.render.file)
-      if (jsonMode) return { data: { render: { ...result.render, filePath }, character: result.character } }
+      const sync = await maybeAutoSync(service, flags)
+      if (jsonMode) return { data: { render: { ...result.render, filePath }, character: result.character }, gitSync: sync || undefined }
       return {
         plain: [
           `已生成图片：${result.render.id}`,
           `提供方：${result.render.provider}${result.render.model ? `（${result.render.model}）` : ''}  格式：${result.render.format}  尺寸：${result.render.width}x${result.render.height}`,
           `文件：${filePath}`,
-          `提示词：${result.render.prompt.slice(0, 300)}${result.render.prompt.length > 300 ? '…' : ''}`,
+          `提示词：${result.render.prompt.slice(0, 300)}${result.render.prompt.length > 300 ? '…' : ''}${syncNote(sync)}`,
         ].join('\n'),
       }
     }
@@ -386,6 +447,82 @@ async function run(argv) {
       if (jsonMode) return { data: result }
       return { plain: result.markdown }
     }
+    case 'git': {
+      const sub = args[0] || 'status'
+      if (sub === 'enable') {
+        const repo = lastFlag(flags, 'repo')
+        if (typeof repo !== 'string' || !repo.trim()) {
+          throw new AnimeCharError('git enable 需要 --repo <Git 地址>，例如 --repo https://github.com/youyi233/p-deal-data.git', 'CLI_USAGE')
+        }
+        const branch = lastFlag(flags, 'branch')
+        const dir = lastFlag(flags, 'dir')
+        const idle = lastFlag(flags, 'idle')
+        const authorName = lastFlag(flags, 'author-name')
+        const authorEmail = lastFlag(flags, 'author-email')
+        const token = lastFlag(flags, 'token')
+        const gitPatch = {
+          enabled: true,
+          repoUrl: repo,
+          autoPush: !(flags['no-push'] === true || flags['no-push'] === 'true'),
+          ...(typeof branch === 'string' ? { branch } : {}),
+          ...(typeof dir === 'string' ? { dir } : {}),
+          ...(idle !== undefined && idle !== true ? { idleSeconds: Number(idle) } : {}),
+          ...(typeof authorName === 'string' ? { authorName } : {}),
+          ...(typeof authorEmail === 'string' ? { authorEmail } : {}),
+          ...(typeof token === 'string' ? { token } : {}),
+        }
+        const saved = await service.saveSettings({ git: gitPatch })
+        const sync = await maybeAutoSync(service, flags)
+        const status = await service.gitStatus()
+        if (jsonMode) return { data: { settings: saved.settings.git, sync, git: status } }
+        return {
+          plain: [
+            `已启用 Git 保存：${status.repoUrl}`,
+            `分支：${status.branch}  本地目录：${status.dir}  自动推送：${status.autoPush ? '是' : '否'}  静默等待：${status.idleSeconds} 秒${syncNote(sync)}`,
+          ].join('\n'),
+        }
+      }
+      if (sub === 'disable') {
+        const saved = await service.saveSettings({ git: { enabled: false } })
+        if (jsonMode) return { data: { settings: saved.settings.git, git: await service.gitStatus() } }
+        return { plain: '已关闭 Git 保存（数据仍保留在本机，不再自动同步）。' }
+      }
+      if (sub === 'sync') {
+        const message = lastFlag(flags, 'message')
+        const result = await service.syncGit({
+          message: typeof message === 'string' ? message : undefined,
+          reason: 'cli',
+        })
+        if (jsonMode) return { data: result }
+        if (result.committed) {
+          return {
+            plain: [
+              `Git 同步完成：${result.dir}`,
+              `提交：${result.commit}（${result.pushed ? `已推送到 ${result.branch}` : '只提交到本地，未推送'}）`,
+              `文件：${result.counts.files} 个（角色 ${result.counts.characters}、手稿 ${result.counts.prompts}、图片 ${result.counts.images}）  本次写入 ${result.written}、删除 ${result.removed}`,
+            ].join('\n'),
+          }
+        }
+        return { plain: result.pushed ? `Git：没有新改动，本地提交已推送（${result.commit}）` : 'Git：没有需要同步的改动。' }
+      }
+      if (sub === 'status') {
+        const status = await service.gitStatus()
+        if (jsonMode) return { data: status }
+        const last = status.lastSync
+        const lines = [
+          `Git 保存：${status.enabled ? '已启用' : '未启用'}`,
+          `仓库：${status.repoUrl || '（未填写）'}`,
+          `分支：${status.branch}  自动推送：${status.autoPush ? '是' : '否'}  静默等待：${status.idleSeconds} 秒`,
+          `本地目录：${status.dir}`,
+          `待同步：${status.dirty ? '是' : '否'}${status.syncing ? '（同步中）' : ''}`,
+        ]
+        if (last?.lastOk === false && last.lastError) lines.push(`上次同步失败：${last.lastError.message}`)
+        else if (last?.lastSyncAt) lines.push(`上次同步：${last.lastSyncAt}${last.commit ? `（提交 ${last.commit}${last.pushed ? '，已推送' : ''}）` : ''}`)
+        else lines.push('上次同步：还没有同步过')
+        return { plain: lines.join('\n') }
+      }
+      throw new AnimeCharError(`未知的 git 子命令：${sub}。可用：status、sync、enable、disable`, 'CLI_USAGE')
+    }
     case 'config': {
       if (args[0] === 'set') {
         const patch = configPatchFromPairs(args.slice(1))
@@ -409,8 +546,10 @@ async function main() {
     const result = await run(argv)
     if (result.plain !== undefined) process.stdout.write(`${result.plain}\n`)
     else if (result.data !== undefined) {
-      // --json 模式下统一包装成 {ok:true,data}，方便外部 AI 稳定解析。
-      process.stdout.write(`${JSON.stringify({ ok: true, data: result.data })}\n`)
+      // --json 模式下统一包装成 {ok:true,data}，方便外部 AI 稳定解析；启用 Git 时附带本次同步结果。
+      const payload = { ok: true, data: result.data }
+      if (result.gitSync) payload.gitSync = result.gitSync
+      process.stdout.write(`${JSON.stringify(payload)}\n`)
     }
     process.exitCode = 0
   } catch (error) {

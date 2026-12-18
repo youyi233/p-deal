@@ -1,6 +1,6 @@
 {
   "name": "dsh-animechar",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Anime character studio for DSH: design a character by parameters, compose accurate prompts, and render with AI. Ships with an agent tool and a CLI for external AI.",
   "type": "module",
   "license": "MIT",
