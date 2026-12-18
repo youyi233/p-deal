@@ -1,0 +1,69 @@
+{
+  "name": "dsh-animechar",
+  "version": "1.0.0",
+  "description": "Anime character studio for DSH: design a character by parameters, compose accurate prompts, and render with AI. Ships with an agent tool and a CLI for external AI.",
+  "type": "module",
+  "license": "MIT",
+  "author": "youyi233",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/youyi233/p-deal.git"
+  },
+  "homepage": "https://github.com/youyi233/p-deal#readme",
+  "bugs": {
+    "url": "https://github.com/youyi233/p-deal/issues"
+  },
+  "bin": {
+    "dsh-animechar": "./cli.js"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./cli": "./cli.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cli.js",
+    "lib",
+    "cordis.patch.yml",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "check": "node --check index.js && node --check client.js && node --check cli.js && node --test",
+    "test": "node --test"
+  },
+  "engines": {
+    "dsh": "^0.2.3-alpha.3 || ^0.3.0-0",
+    "node": ">=22"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "anime",
+    "character",
+    "prompt",
+    "image-generation",
+    "stable-diffusion",
+    "cli"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  }
+}
