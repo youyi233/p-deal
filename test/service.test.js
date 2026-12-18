@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { after } from 'node:test'
 import { PLUGIN_VERSION, createAnimeCharService } from '../lib/service.js'
+import { openAISizeFor } from '../lib/image.js'
 
 const tempDirs = []
 
@@ -238,8 +239,24 @@ test('OpenAI 兼容图像接口：缺 Key 报错；带 Key 时调用并保存返
   }
 })
 
-test('提示词预览、导出设定手稿与 schema 描述', async () => {
-  const { service } = await makeService()
+test('OpenAI 兼容接口：智谱 CogView / GLM-Image 尺寸映射到官方枚举', () => {
+  assert.equal(openAISizeFor(896, 1152, 'cogview-3-flash'), '864x1152')
+  assert.equal(openAISizeFor(864, 1536, 'cogview-3-flash'), '768x1344')
+  assert.equal(openAISizeFor(832, 1216, 'cogview-3-flash'), '864x1152')
+  assert.equal(openAISizeFor(1024, 1024, 'cogview-3-flash'), '1024x1024')
+  assert.equal(openAISizeFor(1152, 896, 'cogview-3-flash'), '1152x864')
+  assert.equal(openAISizeFor(1536, 864, 'cogview-3-flash'), '1344x768')
+  assert.equal(openAISizeFor(896, 1152, 'glm-image'), '1088x1472')
+  assert.equal(openAISizeFor(832, 1216, 'glm-image'), '1056x1568')
+  assert.equal(openAISizeFor(864, 1536, 'glm-image'), '960x1728')
+  assert.equal(openAISizeFor(1024, 1024, 'glm-image'), '1280x1280')
+  assert.equal(openAISizeFor(1536, 864, 'glm-image'), '1728x960')
+  // 其他模型保持原映射
+  assert.equal(openAISizeFor(896, 1152, 'gpt-image-1'), '1024x1536')
+  assert.equal(openAISizeFor(896, 1152, 'dall-e-3'), '1024x1792')
+})
+
+test('提示词预览、导出设定手稿与 schema 描述', async () => {  const { service } = await makeService()
   const preview = service.previewPrompts({ name: '草稿', fields: { hairColor: 'blue', action: 'sitting' } })
   assert.ok(preview.prompts.formats.sd.positive.includes('blue hair'))
   assert.equal(preview.prompts.formats.sd.params.width, 896)

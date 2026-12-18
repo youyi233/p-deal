@@ -595,7 +595,7 @@ window.__ModuleLoader__.load({
                   h('input', { type: 'checkbox', checked: clearKey, onChange: event => setClearKey(event.target.checked) }),
                   h('span', null, '清空已保存的 API Key'))
                 : null),
-            h('div', { className: 'ac-form-note' }, '密钥只保存在本机 ~/.dsh-animechar/config.json，接口只返回脱敏后的提示；也可以用环境变量 DSH_ANIMECHAR_IMAGE_KEY 提供，优先级更高。'),
+            h('div', { className: 'ac-form-note' }, '密钥只保存在本机 ~/.dsh-animechar/config.json，接口只返回脱敏后的提示；也可以用环境变量 DSH_ANIMECHAR_IMAGE_KEY 提供，优先级更高。智谱 CogView 填 baseUrl https://open.bigmodel.cn/api/paas/v4、模型 cogview-3-flash（免费），尺寸会自动折算成 864×1152 等枚举值。'),
             h('div', { className: 'ac-section-title' }, 'Git 保存（p-deal 仓库）'),
             h('div', { className: 'ac-form-note' }, '启用后，角色 JSON 保存到 characters/、设定手稿保存到 prompts/、生成图片保存到 images/<角色名>-<角色ID>/，全部放在本地 p-deal 仓库目录。写入操作结束并静默超过设定秒数后自动提交，勾选自动推送时同时 push。'),
             h('div', { className: 'ac-form-grid' },

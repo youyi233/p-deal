@@ -135,15 +135,20 @@ dsh plugin --profile web add github:youyi233/p-deal
 
 画幅与推荐尺寸：`1:1` 1024×1024、`3:4` 896×1152（默认）、`2:3` 832×1216、`9:16` 864×1536、
 `4:3` 1152×896、`16:9` 1536×864。OpenAI 兼容接口会把尺寸折算成模型支持的档位
-（gpt-image 系列 1024×1024 / 1024×1536 / 1536×1024，dall-e 系列 1024×1024 / 1024×1792 / 1792×1024）。
+（gpt-image 系列 1024×1024 / 1024×1536 / 1536×1024，dall-e 系列 1024×1024 / 1024×1792 / 1792×1024；
+智谱 CogView 系列按画幅选 1024×1024 / 864×1152 / 768×1344 / 1152×864 / 1344×768，GLM-Image 选
+1280×1280 / 1088×1472 / 1056×1568 / 960×1728 及其横版）。
 
 ## 图像提供方
 
 | 提供方 | 说明 |
 |:--|:--|
-| `placeholder`（默认） | 本地生成 SVG 角色设定卡，不联网、不需要任何 Key，用来跑通全流程 |
-| `sdwebui` | 调用 `POST {baseUrl}/sdapi/v1/txt2img`，默认 `http://127.0.0.1:7860` |
-| `openai` | 调用 `POST {baseUrl}/images/generations`，Bearer API Key，支持 `b64_json` 或返回图片 URL |
+| `placeholder`（默认） | 本地生成 SVG 角色设定卡（矢量扁平卡片，**不是 AI 插画**），不联网、不需要任何 Key，只用来跑通全流程 |
+| `sdwebui` | 调用 `POST {baseUrl}/sdapi/v1/txt2img`，默认 `http://127.0.0.1:7860`，二次元模型出图质量最好 |
+| `openai` | 调用 `POST {baseUrl}/images/generations`，Bearer API Key，支持 `b64_json` 或返回图片 URL；可直接接 **智谱 CogView**（`baseUrl` 填 `https://open.bigmodel.cn/api/paas/v4`，模型 `cogview-3-flash` 免费）或 OpenAI `gpt-image-1` 及各类兼容代理 |
+
+> 想得到真正的二次元插画（完整线稿与轮廓），必须选 `sdwebui` 或 `openai` 并配置好对应服务；
+> `placeholder` 只是在没有出图服务时展示参数用的离线设定卡。
 
 API Key 可以写在配置里，也可以用环境变量 `DSH_ANIMECHAR_IMAGE_KEY` 提供（环境变量优先，不落盘）。
 
