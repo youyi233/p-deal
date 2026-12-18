@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import test, { after } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { PLUGIN_VERSION } from '../lib/service.js'
 
 const execFileAsync = promisify(execFile)
 const CLI = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'cli.js')
@@ -48,7 +49,7 @@ async function runJson(args, options) {
 
 test('版本与帮助', async () => {
   const version = await exec(['--version'])
-  assert.equal(version.stdout.trim(), 'dsh-animechar 1.0.0')
+  assert.equal(version.stdout.trim(), `dsh-animechar ${PLUGIN_VERSION}`)
   const help = await exec(['--help'])
   assert.ok(help.stdout.includes('用法：dsh-animechar'))
   assert.ok(help.stdout.includes('prompt <角色ID>'))
@@ -60,7 +61,7 @@ test('schema / presets 以 JSON 与纯文本输出', async () => {
   const { data, config } = await makeEnv()
   const schema = await runJson(['schema', '--data', data, '--config', config])
   assert.equal(schema.ok, true)
-  assert.equal(schema.data.version, '1.0.0')
+  assert.equal(schema.data.version, PLUGIN_VERSION)
   assert.equal(schema.data.fields.length, 26)
   assert.equal(schema.data.presets.length, 5)
   assert.ok(schema.data.fieldNotes.multi)

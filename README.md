@@ -22,13 +22,93 @@
 | CLI | `dsh-animechar` 命令覆盖全部角色、提示词、出图、配置操作，`--json` 输出稳定的 `{ok,data}` / `{ok,error}` |
 | 数据本机 | 角色存 `~/.dsh-animechar/data.json`，配置存 `config.json`，图片存 `images/<角色ID>/` |
 
-## 安装到 DSH
+## 安装与升级
 
-把本目录作为本地插件安装（或从 GitHub `youyi233/p-deal` 安装）。插件清单：
+![DSH 插件安装流程](docs/images/install-flow.svg)
 
-- `package.json`：`dsh.manifestVersion: 1`，`cordis.patch.yml` 插入插件 `dsh-animechar`
-- `client.js`：向 `sidebar.panellist` 注册「角色工坊」入口、向 `main` 注册面板
+*图：从左侧「插件」到启用「角色工坊」的安装流程。*
+
+### 方式一：DSH Desktop（Windows）
+
+1. 在 DSH 左侧栏打开 **插件**。
+2. 点击 **添加插件**。
+3. 在输入框填写：
+
+   ```text
+   github:youyi233/p-deal
+   ```
+
+4. 点击 **安装**。
+5. 安装完成后点击 **启用**（或 **立即启用**）。
+6. 点击左侧栏的 **角色工坊** 图标打开插件。
+
+如果 GitHub 仓库是私有的，或当前网络无法访问 GitHub，请改用方式三的本地目录安装。
+
+> **官方桌面版（DeepSeek 官网下载的 DSH）**：安装方式完全相同，配置根目录是 `~/.dsh`。
+> 插件以 git 依赖的形式冻结在 `~/.dsh/profiles/<profile>/node_modules/dsh-animechar`，
+> 所以**改源码目录不会生效**，升级要走下面的「升级」流程重新安装。
+
+### 方式二：DSH Web 命令行
+
+```bash
+dsh plugin --profile web add github:youyi233/p-deal
+```
+
+安装完成后重启 `dsh web`，在左侧栏打开 **角色工坊**。
+
+### 方式三：本地源码安装
+
+适合内网、私有仓库或修改过源码的场景：
+
+- **本地目录**：**插件 → 添加插件**，选择 `D:\githubPro\p-deal`。
+- **离线包**：先在本目录执行 `npm pack` 生成 `dsh-animechar-<版本>.tgz`，
+  再在 **插件 → 添加插件** 里选择该文件。
+- 安装后确认 **角色工坊** 已启用。
+
+### 安装后检查
+
+- 左侧栏出现 **角色工坊** 入口。
+- 打开后能看到角色列表、右侧参数编辑区和预览卡片。
+- 如果入口没有出现：确认插件已启用，再重启一次 DSH。
+- 如果功能更新后界面仍是旧版：刷新页面；`index.js` / `lib/` 有改动时需完全退出并重启 DSH 进程。
+- 想确认后端已加载，可访问插件的 `GET /api/animechar/health`，应返回 `{ok: true, plugin: "dsh-animechar", version, dataPath}`。
+
+### 升级
+
+1. 打开 **插件 → 已安装**。
+2. 找到 **角色工坊**，先卸载旧版本。
+3. 用同一个 GitHub 地址或新的本地目录 / `.tgz` 重新安装。
+4. 启用后完全退出并重启 DSH（`index.js` / `lib/` 有更新时必须）。
+
+升级不会删除角色数据和设置，它们仍保存在：
+
+```text
+~/.dsh-animechar/data.json
+~/.dsh-animechar/config.json
+~/.dsh-animechar/images/<角色ID>/
+```
+
+### 卸载
+
+在 **插件 → 已安装** 中卸载 **角色工坊**。
+如果还需要清理角色数据、设置和生成图片，手动删除 `~/.dsh-animechar` 目录。
+
+### 环境要求
+
+| 工具 | 用途 | 要求 |
+|:--|:--|:--|
+| DSH | 运行插件 | 版本满足插件 `engines.dsh`（当前 `^0.2.3-alpha.3 \|\| ^0.3.0-0`） |
+| Node.js | 运行 CLI、开发测试 | `>= 22`；只在 DSH 面板里使用时不需要单独安装 |
+| 图像服务（可选） | 生成真实插画 | 默认 `placeholder` 离线出 SVG 设定卡，无需任何服务；要出图再配置 SD WebUI（`http://127.0.0.1:7860`）或 OpenAI 兼容接口的 API Key |
+| 网络（可选） | AI 补全与云端出图 | AI 补全用 DSH 当前模型；选择 `openai` 提供方时需要能访问对应的 `baseUrl` |
+
+### 插件清单
+
+- `package.json`：`dsh.manifestVersion: 1`，`dsh.bundle.patch` 指向 `cordis.patch.yml`
+- `cordis.patch.yml`：插入插件 `dsh-animechar`
+- `client.js`：向 `sidebar.panellist` 注册「角色工坊」入口，向 `main` 注册面板
 - `index.js`：注册 `/api/animechar/*` 路由和 Agent 工具 `animechar`
+- `cli.js`：命令行入口 `dsh-animechar`
 
 安装后在左侧栏点「角色工坊」即可打开面板。
 

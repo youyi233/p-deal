@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test, { after } from 'node:test'
-import { createAnimeCharService } from '../lib/service.js'
+import { PLUGIN_VERSION, createAnimeCharService } from '../lib/service.js'
 
 const tempDirs = []
 
@@ -254,7 +254,7 @@ test('提示词预览、导出设定手稿与 schema 描述', async () => {
   await assert.rejects(service.exportHandoff({ id: 'c_missing' }), error => error.code === 'CHARACTER_NOT_FOUND')
 
   const schema = service.describeSchema()
-  assert.equal(schema.version, '1.0.0')
+  assert.equal(schema.version, PLUGIN_VERSION)
   assert.equal(schema.fields.length, 26)
   assert.equal(schema.groups.length, 4)
   assert.equal(schema.presets.length, 5)
